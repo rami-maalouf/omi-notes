@@ -1,0 +1,269 @@
+shape Note
+  id: string
+  date: string
+  text: string
+  title: string
+  delivery: string
+
+shape Candidate
+  id: string
+  name: string
+
+shape Status
+  connection: string
+  device: string
+  codec: string
+  candidates: Candidate[]
+  buttonReady: bool
+  armed: bool
+  phase: string
+  draft: string
+  captureError: string
+  notes: Note[]
+  receiver: string
+  syncError: string
+  syncing: bool
+  queued: number
+
+shape Reply
+  error: string
+
+routes nav
+  home "/"
+    review "/review"
+    note "/note/:id"
+    settings "/settings"
+
+component App
+  resource status = snapshot() as shape Status else empty()
+  mutation operation as shape Reply queue refreshes status then afterOperation
+  state request = ""
+  state edit = ""
+  state endpoint = ""
+  state fingerprint = ""
+  state token = ""
+  state deleting = ""
+  derive error = match operation { case some(result) => result.error, case none => "" }
+
+  action back
+    nav = back(nav)
+  action follow(url: string)
+    nav = go(nav, url)
+  action run(command: string, value: string)
+    request = command
+    send operation = perform(command, value, "", "")
+  action setArmed(checked: bool)
+    request = "arm"
+    send operation = perform("arm", checked ? "on" : "off", "", "")
+
+  action review
+    edit = status.draft
+    nav = push(nav, "/review")
+  action changeEdit(value: string)
+    edit = value
+  action changeEndpoint(value: string)
+    endpoint = value
+  action changeFingerprint(value: string)
+    fingerprint = value
+  action changeToken(value: string)
+    token = value
+  action pair
+    request = "pair"
+    send operation = perform("pair", endpoint, fingerprint, token)
+  action askDelete(id: string)
+    deleting = id
+    showModal("delete-note")
+  action afterOperation
+    if error == ""
+      if ((request == "save" or request == "discard") and top(nav).name == "review") or (request == "delete" and top(nav).name == "note")
+        nav = back(nav)
+      if request == "pair"
+        token = ""
+        fingerprint = ""
+        endpoint = ""
+
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationScroll="inbox" position="absolute" inset=0 display="flex" flex-direction="column"
+            header display="flex" align-items="center"
+              text "Omi Notes" role="heading" aria-level=1 flex=1
+              link href=path("settings") aria-label="Settings" testId="settings"
+                image "symbol:settings"
+            list id="inbox" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              section
+                header
+                  text "Capture"
+                row padding-top=10 padding-bottom=10
+                  column gap=12 flex=1 min-width=0
+                    row gap=12 align-items="center"
+                      image "symbol:waveform" width=26 height=26 color="AccentColor"
+                      column gap=3 flex=1 min-width=0
+                        text (status.device == "" ? "Omi pendant" : status.device) font="-exact-headline"
+                        text (pending(status) and status.connection == "" ? "Checking Bluetooth…" : status.connection) font="-exact-subheadline" color="-exact-secondary-label" testId="connection"
+                    if status.codec != ""
+                      text status.codec font="-exact-footnote" color="-exact-secondary-label" testId="codec"
+                    if status.phase == "recording"
+                      text "Recording from Omi…" color="-exact-system-red" role="status" testId="recording"
+                      button press=run("stop", "") buttonStyle="filled" disabled=pending(operation) testId="stop"
+                        text "Stop Capture"
+                    else if status.phase == "processing"
+                      row gap=8 align-items="center"
+                        progress aria-label="Transcribing on this iPhone"
+                        text "Transcribing on this iPhone…" role="status"
+                    else if status.phase == "retry"
+                      button press=run("retry", "") buttonStyle="filled" disabled=pending(operation) testId="retry"
+                        text "Retry Transcription"
+                      button press=run("clearClip", "") disabled=pending(operation)
+                        text "Discard Clip"
+                    else if status.draft != ""
+                      button press=review buttonStyle="filled" testId="review"
+                        text "Review Transcript"
+                    else if status.connection == "Connected"
+                      button press=run("start", "") buttonStyle="filled" disabled=pending(operation) testId="start"
+                        text "Start Capture"
+                    else if status.connection == "Inbox unavailable"
+                      button press=run("refresh", "") buttonStyle="bordered" disabled=pending(operation)
+                        text "Try Again"
+                    else if status.connection == "Bluetooth access denied"
+                      button press=run("openSettings", "") buttonStyle="bordered" testId="enable-bluetooth"
+                        text "Open iPhone Settings"
+                    else if status.connection == "Bluetooth is off"
+                      text "Turn on Bluetooth to find your pendant." font="-exact-footnote" color="-exact-secondary-label"
+                    else if status.device != "" and status.connection != "Connecting…"
+                      button press=run("disconnect", "") buttonStyle="bordered" disabled=pending(operation)
+                        text "Disconnect Pendant"
+                    else if status.connection != "Unavailable" and status.connection != ""
+                      button press=run("connect", "") buttonStyle="filled" disabled=(pending(operation) or status.connection == "Connecting…" or status.connection == "Looking for Omi…") testId="connect"
+                        text (status.connection == "Connecting…" ? "Connecting…" : "Connect Pendant")
+                    for device in status.candidates key=device.id
+                      button press=run("select", device.id) buttonStyle="bordered" disabled=pending(operation)
+                        text device.name
+                    if status.captureError != ""
+                      text status.captureError color="-exact-system-red" font="-exact-footnote" testId="capture-error"
+                    if failed(status)
+                      text "Couldn’t open Omi Notes." color="-exact-system-red"
+                      button press=run("refresh", "")
+                        text "Try Again"
+                    if error != "" and (request == "start" or request == "connect" or request == "select" or request == "stop" or request == "retry")
+                      text error color="-exact-system-red" font="-exact-footnote" testId="action-error"
+                footer
+                  text "Up to 30 seconds per clip. Transcription runs on this iPhone." font="-exact-footnote"
+              section
+                header
+                  text "Inbox" testId="inbox-heading"
+                if status.notes.length == 0 and not pending(status)
+                  row padding-top=14 padding-bottom=14 gap=12 align-items="center"
+                    image "symbol:document" width=24 height=24 color="-exact-secondary-label"
+                    column gap=4 flex=1 min-width=0
+                      text "No saved notes" font="-exact-headline" testId="empty-inbox"
+                      text "Capture a thought, then review and save its transcript." font="-exact-subheadline" color="-exact-secondary-label"
+                for n in status.notes key=n.id
+                  link href=path("note", n.id) testId=`note-${n.id}`
+                    column gap=4 flex=1 min-width=0
+                      text n.title font="-exact-headline"
+                      text (n.date + " · " + n.delivery) font="-exact-footnote" color="-exact-secondary-label"
+                    image "symbol:forward-chevron"
+        if e.name == "review"
+          column navigationKey=`${e.id}` navigationScroll="review-content" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Review Transcript" role="heading" aria-level=2
+            list id="review-content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              section
+                row
+                  textarea value=edit input=changeEdit rows=8 flex=1 min-width=0 aria-label="Transcript" testId="draft"
+                footer
+                  text "Make any corrections before saving to your inbox."
+              section
+                button press=run("save", edit.trim()) disabled=(edit.trim() == "" or pending(operation) or status.draft == "") testId="save"
+                  text "Save Note"
+                button press=run("discard", "") destructive=true disabled=pending(operation)
+                  text "Discard Draft"
+                if error != "" and (request == "save" or request == "discard")
+                  row
+                    text error color="-exact-system-red" testId="review-error"
+        if e.name == "note"
+          column navigationKey=`${e.id}` navigationScroll="note-content" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Note" role="heading" aria-level=2
+            list id="note-content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              for n in status.notes.filter(n => n.id == e.params.id) key=n.id
+                section
+                  header
+                    text n.date
+                  row padding-top=10 padding-bottom=10
+                    text n.text flex=1 min-width=0 testId="transcript"
+                section
+                  row
+                    text n.delivery flex=1 testId="delivery"
+                  if n.delivery == "On This iPhone"
+                    button press=run("send", n.id) disabled=pending(operation) testId="send"
+                      text "Send to Mac"
+                  else if n.delivery == "Queued for Mac"
+                    button press=run("sync", "") disabled=(status.syncing or pending(operation)) testId="retry-sync"
+                      text "Retry Delivery"
+                    button press=run("cancelSend", n.id) disabled=(status.syncing or pending(operation))
+                      text "Cancel Delivery"
+                  footer
+                    text (status.syncError == "" ? "Only saved transcripts you choose to send are delivered." : status.syncError) testId="sync-status"
+                section
+                  button press=askDelete(n.id) disabled=pending(operation) destructive=true
+                    text "Delete Note"
+                  if error != "" and (request == "send" or request == "sync" or request == "delete" or request == "cancelSend")
+                    row
+                      text error color="-exact-system-red" testId="note-error"
+              if status.notes.filter(n => n.id == e.params.id).length == 0 and not pending(status)
+                section
+                  row
+                    text "This note is no longer in the inbox."
+        if e.name == "settings"
+          column navigationKey=`${e.id}` navigationScroll="settings-content" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Settings" role="heading" aria-level=2
+            list id="settings-content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              section
+                header
+                  text "Pendant"
+                row
+                  text "Button Capture" flex=1
+                  input type="checkbox" switch checked=status.armed change=setArmed
+                    disabled=((not status.buttonReady and not status.armed) or pending(operation)) aria-label="Button Capture" testId="arm"
+                if status.device != ""
+                  button press=run("disconnect", "") disabled=pending(operation) testId="disconnect"
+                    text "Disconnect Pendant"
+                if error != "" and (request == "arm" or request == "disconnect")
+                  row
+                    text error color="-exact-system-red" testId="pendant-error"
+                footer
+                  text (status.buttonReady ? "When enabled, double-press the pendant button to start or stop a clip, including when the iPhone is locked." : "Connect a pendant with a compatible button to enable button capture.")
+              section
+                header
+                  text "Mac Receiver"
+                row
+                  text (status.receiver == "" ? "Unpaired" : status.receiver) flex=1 min-width=0 testId="receiver-status"
+                row
+                  input value=endpoint input=changeEndpoint placeholder="https://mac-mini.local:8443" aria-label="Receiver address" testId="endpoint" flex=1 min-width=0
+                row
+                  input value=fingerprint input=changeFingerprint placeholder="Certificate fingerprint" aria-label="Certificate fingerprint" testId="fingerprint" flex=1 min-width=0
+                row
+                  input type="password" value=token input=changeToken placeholder="Pairing key" aria-label="Pairing key" testId="token" flex=1 min-width=0
+                button press=pair disabled=(pending(operation) or endpoint.trim() == "" or fingerprint.trim() == "" or token.trim() == "") testId="pair"
+                  text "Pair Receiver"
+                if status.queued > 0
+                  button press=run("sync", "") disabled=(status.syncing or pending(operation)) testId="sync"
+                    text (status.syncing ? "Delivering…" : `Retry Delivery (${status.queued})`)
+                if status.receiver != ""
+                  button press=run("unpair", "") disabled=(status.syncing or pending(operation))
+                    text "Forget Receiver"
+                if error != "" and (request == "pair" or request == "unpair" or request == "sync")
+                  row
+                    text error color="-exact-system-red" testId="settings-error"
+                footer
+                  text (status.syncError == "" ? "Pair on your home network using the details printed by the Mac receiver." : status.syncError)
+      dialog id="delete-note" role="alertdialog" aria-label="Delete Note?"
+        text "This deletes the note and cancels any queued delivery from this iPhone. A copy already delivered to the Mac stays there."
+        button press=run("delete", deleting) destructive=true commandfor="delete-note" command="close"
+          text "Delete"
+        button commandfor="delete-note" command="close"
+          text "Cancel"

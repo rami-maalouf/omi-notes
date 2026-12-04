@@ -1,0 +1,5 @@
+{
+  "purpose.bluetooth": "Connect to your Omi pendant to capture voice notes you start.",
+  "purpose.speech": "Transcribe your Omi voice notes on this iPhone.",
+  "purpose.localNetwork": "Deliver transcripts you choose to send to your paired Mac."
+}

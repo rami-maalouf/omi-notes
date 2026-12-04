@@ -1,0 +1,8 @@
+test "the no-device inbox shows its empty state and receiver setup"
+  expect text "connection" == "Unavailable"
+  expect text "inbox-heading" == "Inbox"
+  expect text "empty-inbox" == "No saved notes"
+
+  expect tree missing "start"
+  tap "settings"
+  expect text "receiver-status" == "Unpaired"
